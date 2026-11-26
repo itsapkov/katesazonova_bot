@@ -1,4 +1,4 @@
-"""Хранилище на SQLite: пользователи и счёта. Без внешней БД, файл рядом с ботом."""
+"""Хранилище на SQLite: пользователи и счёта."""
 import time
 from typing import Any
 
@@ -13,7 +13,6 @@ CREATE TABLE IF NOT EXISTS users (
     paid       INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL
 );
-
 CREATE TABLE IF NOT EXISTS invoices (
     id          TEXT PRIMARY KEY,
     tg_id       INTEGER NOT NULL,
@@ -26,7 +25,6 @@ CREATE TABLE IF NOT EXISTS invoices (
     created_at  INTEGER NOT NULL,
     paid_at     INTEGER
 );
-
 CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices(status);
 CREATE INDEX IF NOT EXISTS idx_invoices_email  ON invoices(email);
 """
@@ -52,7 +50,6 @@ class Storage:
         assert self._db is not None, "Storage.init() не вызван"
         return self._db
 
-    # --- Пользователи -------------------------------------------------------
     async def upsert_user(self, tg_id: int, username: str | None, first_name: str | None) -> None:
         await self.db.execute(
             """INSERT INTO users (tg_id, username, first_name, created_at)
@@ -81,6 +78,30 @@ class Storage:
             row = await cur.fetchone()
         return bool(row and row["paid"])
 
+    async def user_ids(self, audience: str = "all") -> list[int]:
+        """Telegram ID пользователей для рассылки.
+        audience:
+          'all'        — все, кто запускал бота
+          'unpaid'     — все не оплатившие
+          'abandoned'  — не оплатившие, но создававшие ссылку на оплату
+                         (проявили намерение, но не завершили)"""
+        if audience == "unpaid":
+            query = "SELECT tg_id FROM users WHERE paid = 0"
+        elif audience == "abandoned":
+            query = (
+                "SELECT DISTINCT u.tg_id FROM users u "
+                "JOIN invoices i ON i.tg_id = u.tg_id "
+                "WHERE u.paid = 0"
+            )
+        else:  # all
+            query = "SELECT tg_id FROM users"
+        async with self.db.execute(query) as cur:
+            rows = await cur.fetchall()
+        return [row["tg_id"] for row in rows]
+
+    async def audience_count(self, audience: str = "all") -> int:
+        return len(await self.user_ids(audience))
+
     async def stats(self) -> dict[str, int]:
         async with self.db.execute("SELECT COUNT(*) c FROM users") as cur:
             users = (await cur.fetchone())["c"]
@@ -90,17 +111,8 @@ class Storage:
             invoices = (await cur.fetchone())["c"]
         return {"users": users, "paid": paid, "invoices": invoices}
 
-    # --- Счёта --------------------------------------------------------------
-    async def add_invoice(
-        self,
-        invoice_id: str,
-        tg_id: int,
-        email: str,
-        currency: str,
-        method: str,
-        amount: float | None,
-        payment_url: str,
-    ) -> None:
+    async def add_invoice(self, invoice_id: str, tg_id: int, email: str, currency: str,
+                          method: str, amount: float | None, payment_url: str) -> None:
         await self.db.execute(
             """INSERT OR REPLACE INTO invoices
                (id, tg_id, email, currency, method, amount, status, payment_url, created_at)
@@ -132,7 +144,6 @@ class Storage:
         return [dict(r) for r in rows]
 
     async def mark_invoice(self, invoice_id: str, status: str) -> bool:
-        """Возвращает True, если статус реально изменился на completed (защита от дублей)."""
         async with self.db.execute("SELECT status FROM invoices WHERE id=?", (invoice_id,)) as cur:
             row = await cur.fetchone()
         if row is None:

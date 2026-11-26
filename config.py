@@ -45,6 +45,9 @@ PUBLIC_URL = (os.getenv("PUBLIC_URL") or "").strip().rstrip("/")
 # --- Доступ к продукту ------------------------------------------------------
 # Ссылка на Shopping List, которая уходит покупателю после оплаты.
 ACCESS_URL = os.getenv("ACCESS_URL", "").strip()
+# Ссылка на закрытую группу/чат для купивших (инвайт в Telegram-группу).
+# Добавляется в сообщение после оплаты и в «Мой Shopping List».
+GROUP_URL = os.getenv("GROUP_URL", "").strip()
 
 # --- Прочее -----------------------------------------------------------------
 DB_PATH = os.getenv("DB_PATH", "bot.sqlite3")

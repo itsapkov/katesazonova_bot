@@ -54,6 +54,15 @@ class PayFlow(StatesGroup):
     email = State()
 
 
+class Broadcast(StatesGroup):
+    text = State()      # ждём текст сообщения
+    confirm = State()   # ждём подтверждение отправки
+
+
+def is_admin(user_id: int) -> bool:
+    return bool(config.ADMIN_CHAT_ID) and user_id == config.ADMIN_CHAT_ID
+
+
 # --- Вспомогательное --------------------------------------------------------
 def fmt_amount(currency: str, amount: float | int) -> str:
     value = int(round(float(amount)))
@@ -172,6 +181,119 @@ async def cmd_stats(message: Message) -> None:
     )
 
 
+# --- Рассылка (только админ) ------------------------------------------------
+def _audience_kb() -> InlineKeyboardMarkup:
+    return kb(
+        [InlineKeyboardButton(text=texts.BROADCAST_BTN_ALL, callback_data="bc:all")],
+        [InlineKeyboardButton(text=texts.BROADCAST_BTN_UNPAID, callback_data="bc:unpaid")],
+        [InlineKeyboardButton(text=texts.BROADCAST_BTN_ABANDONED, callback_data="bc:abandoned")],
+        [InlineKeyboardButton(text=texts.BROADCAST_BTN_CANCEL, callback_data="bc:cancel")],
+    )
+
+
+@router.message(Command("broadcast"))
+async def cmd_broadcast(message: Message, state: FSMContext) -> None:
+    if not is_admin(message.from_user.id):
+        return
+    await state.clear()
+    await message.answer(texts.BROADCAST_ASK_AUDIENCE, reply_markup=_audience_kb())
+
+
+@router.callback_query(F.data.startswith("bc:"))
+async def cb_broadcast_audience(call: CallbackQuery, state: FSMContext) -> None:
+    if not is_admin(call.from_user.id):
+        await call.answer()
+        return
+    choice = call.data.split(":", 1)[1]
+    if choice == "cancel":
+        await state.clear()
+        await call.message.edit_text(texts.BROADCAST_CANCELLED)
+        await call.answer()
+        return
+    if choice not in ("all", "unpaid", "abandoned"):
+        await call.answer()
+        return
+
+    count = await storage.audience_count(choice)
+    await state.set_state(Broadcast.text)
+    await state.update_data(audience=choice)
+    await call.message.edit_text(
+        texts.broadcast_ask_text(texts.AUDIENCE_LABELS[choice], count)
+    )
+    await call.answer()
+
+
+@router.message(Broadcast.text, F.text)
+async def broadcast_text(message: Message, state: FSMContext) -> None:
+    if not is_admin(message.from_user.id):
+        return
+    body = (message.html_text or "").strip()
+    if not body:
+        await state.clear()
+        await message.answer(texts.BROADCAST_EMPTY)
+        return
+    data = await state.get_data()
+    audience = data.get("audience", "all")
+    count = await storage.audience_count(audience)
+
+    await state.set_state(Broadcast.confirm)
+    await state.update_data(text=body)
+    await message.answer(
+        texts.broadcast_confirm(texts.AUDIENCE_LABELS[audience], count, body),
+        reply_markup=kb(
+            [InlineKeyboardButton(text=texts.BROADCAST_BTN_SEND, callback_data="bcsend:go")],
+            [InlineKeyboardButton(text=texts.BROADCAST_BTN_CANCEL, callback_data="bcsend:cancel")],
+        ),
+        disable_web_page_preview=True,
+    )
+
+
+@router.callback_query(F.data.startswith("bcsend:"), Broadcast.confirm)
+async def cb_broadcast_send(call: CallbackQuery, state: FSMContext, bot: Bot) -> None:
+    if not is_admin(call.from_user.id):
+        await call.answer()
+        return
+    action = call.data.split(":", 1)[1]
+    if action != "go":
+        await state.clear()
+        await call.message.edit_text(texts.BROADCAST_CANCELLED)
+        await call.answer()
+        return
+
+    data = await state.get_data()
+    await state.clear()
+    body = data.get("text", "")
+    audience = data.get("audience", "all")
+    if not body:
+        await call.message.edit_text(texts.BROADCAST_EMPTY)
+        await call.answer()
+        return
+
+    await call.message.edit_text(texts.BROADCAST_STARTED)
+    await call.answer()
+    # Запускаем рассылку отдельной задачей, чтобы не блокировать бот.
+    asyncio.create_task(run_broadcast(bot, call.from_user.id, audience, body))
+
+
+async def run_broadcast(bot: Bot, admin_id: int, audience: str, body: str) -> None:
+    """Шлём сообщение аудитории с троттлингом (~20 сообщений/сек)."""
+    user_ids = await storage.user_ids(audience)
+    sent = 0
+    failed = 0
+    for uid in user_ids:
+        try:
+            await bot.send_message(uid, body, disable_web_page_preview=True)
+            sent += 1
+        except Exception:
+            # Пользователь заблокировал/удалил бот — пропускаем.
+            failed += 1
+        await asyncio.sleep(0.05)  # ~20 msg/sec, в пределах лимитов Telegram
+    try:
+        await bot.send_message(admin_id, texts.broadcast_report(sent, failed))
+    except Exception:
+        log.exception("Не смогла отправить отчёт о рассылке")
+
+
 # --- Меню и разделы ---------------------------------------------------------
 @router.callback_query(F.data == "menu")
 async def cb_menu(call: CallbackQuery, state: FSMContext) -> None:
@@ -196,7 +318,7 @@ async def send_access_again(message: Message, user_id: int) -> None:
     """Повторная выдача ссылки на Shopping List (requirement 8)."""
     if await storage.is_paid(user_id):
         await message.answer(
-            texts.access_again(config.ACCESS_URL),
+            texts.access_again(config.ACCESS_URL, config.GROUP_URL),
             reply_markup=kb([InlineKeyboardButton(text=texts.BTN_CONTACT, url=config.CONTACT_URL)]),
             disable_web_page_preview=True,
         )
@@ -379,7 +501,7 @@ async def handle_paid_invoice(bot: Bot, invoice_id: str, source: str = "webhook"
     try:
         await bot.send_message(
             tg_id,
-            texts.access_granted(config.ACCESS_URL),
+            texts.access_granted(config.ACCESS_URL, config.GROUP_URL),
             reply_markup=kb([InlineKeyboardButton(text=texts.BTN_CONTACT, url=config.CONTACT_URL)]),
             disable_web_page_preview=True,
         )
@@ -515,6 +637,7 @@ async def main() -> None:
         BotCommand(command="mylink", description="Мой Shopping List"),
         BotCommand(command="email", description="Сменить почту для чека"),
         BotCommand(command="id", description="Мой Telegram ID"),
+        BotCommand(command="broadcast", description="Рассылка (админ)"),
     ])
 
     try:

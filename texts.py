@@ -90,6 +90,13 @@ EMAIL_INVALID = (
     "например: <code>kate@example.com</code>"
 )
 
+EMAIL_CHANGE = (
+    "Пришлите новую почту одним сообщением — на неё будет уходить чек.\n\n"
+    "Например: <code>kate@example.com</code>"
+)
+
+EMAIL_SAVED = "Готово, сохранила почту: <code>{email}</code>"
+
 
 def link_ready(method_label: str) -> str:
     return (
@@ -111,7 +118,16 @@ NOT_PAID_YET = (
 )
 
 # --- Доступ после оплаты ----------------------------------------------------
-def access_granted(access_url: str) -> str:
+def _group_line(group_url: str) -> str:
+    if not group_url:
+        return ""
+    return (
+        f"\n\nИ ещё — вступайте в закрытый чат для тех, кто купил Shopping List: "
+        f"<a href=\"{group_url}\">войти в чат</a>."
+    )
+
+
+def access_granted(access_url: str, group_url: str = "") -> str:
     tail = (
         f"\n\n<a href=\"{access_url}\">Открыть Shopping List</a>"
         if access_url
@@ -120,18 +136,57 @@ def access_granted(access_url: str) -> str:
     return (
         f"Оплата прошла. Спасибо! Добро пожаловать в <b>{PRODUCT_NAME}</b> 🤍\n\n"
         "Если потеряете это сообщение, ссылку всегда можно получить снова "
-        "в меню — кнопка «Мой Shopping List»." + tail
+        "в меню — кнопка «Мой Shopping List»." + tail + _group_line(group_url)
     )
 
 
 # Повторная выдача ссылки (requirement 8)
-def access_again(access_url: str) -> str:
+def access_again(access_url: str, group_url: str = "") -> str:
     if access_url:
         return (
             f"Ваш доступ к <b>{PRODUCT_NAME}</b> 🤍\n\n"
-            f"<a href=\"{access_url}\">Открыть Shopping List</a>"
+            f"<a href=\"{access_url}\">Открыть Shopping List</a>" + _group_line(group_url)
         )
-    return "Доступ почти готов — Катя пришлёт ссылку в течение нескольких минут."
+    return "Доступ почти готов — Катя пришлёт ссылку в течение нескольких минут." + _group_line(group_url)
+
+
+# --- Рассылка (broadcast) ---------------------------------------------------
+BROADCAST_ASK_AUDIENCE = "Кому отправляем сообщение?"
+BROADCAST_BTN_ALL = "Всем пользователям"
+BROADCAST_BTN_UNPAID = "Всем, кто не купил"
+BROADCAST_BTN_ABANDONED = "Создали ссылку, но не оплатили"
+BROADCAST_BTN_CANCEL = "Отмена"
+
+AUDIENCE_LABELS = {
+    "all": "все пользователи",
+    "unpaid": "не купившие",
+    "abandoned": "создали ссылку, но не оплатили",
+}
+
+def broadcast_ask_text(audience_label: str, count: int) -> str:
+    return (
+        f"Аудитория: <b>{audience_label}</b> — {count} чел.\n\n"
+        "Теперь пришлите текст сообщения одним сообщением (можно с эмодзи). "
+        "Перед отправкой вы увидите предпросмотр."
+    )
+
+def broadcast_confirm(audience_label: str, count: int, preview: str) -> str:
+    return (
+        "<b>Предпросмотр рассылки</b>\n"
+        f"Аудитория: {audience_label} — {count} чел.\n"
+        "─────────\n"
+        f"{preview}\n"
+        "─────────\n\n"
+        "Отправляем? Это действие нельзя отменить."
+    )
+
+BROADCAST_BTN_SEND = "Отправить"
+BROADCAST_CANCELLED = "Рассылка отменена."
+BROADCAST_EMPTY = "Пустое сообщение. Рассылка отменена."
+BROADCAST_STARTED = "Начинаю рассылку… Пришлю отчёт, когда закончу."
+
+def broadcast_report(sent: int, failed: int) -> str:
+    return f"Рассылка завершена.\nДоставлено: {sent}\nНе доставлено (заблокировали/удалили бот): {failed}"
 
 
 NOT_PURCHASED = (
