@@ -288,10 +288,15 @@ async def run_broadcast(bot: Bot, admin_id: int, audience: str, body: str) -> No
             # Пользователь заблокировал/удалил бот — пропускаем.
             failed += 1
         await asyncio.sleep(0.05)  # ~20 msg/sec, в пределах лимитов Telegram
-    try:
-        await bot.send_message(admin_id, texts.broadcast_report(sent, failed))
-    except Exception:
-        log.exception("Не смогла отправить отчёт о рассылке")
+
+    # Всем админам — точная копия того, что ушло, и отчёт о доставке.
+    for aid in config.ADMIN_IDS:
+        try:
+            await bot.send_message(aid, texts.BROADCAST_COPY_HEADER, disable_web_page_preview=True)
+            await bot.send_message(aid, body, disable_web_page_preview=True)
+            await bot.send_message(aid, texts.broadcast_report(sent, failed))
+        except Exception:
+            log.exception("Не смогла отправить копию рассылки админу %s", aid)
 
 
 # --- Меню и разделы ---------------------------------------------------------

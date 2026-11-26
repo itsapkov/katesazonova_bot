@@ -180,6 +180,7 @@ def broadcast_confirm(audience_label: str, count: int, preview: str) -> str:
         "Отправляем? Это действие нельзя отменить."
     )
 
+BROADCAST_COPY_HEADER = "✅ Рассылка отправлена. Вот её копия (как увидели получатели):"
 BROADCAST_BTN_SEND = "Отправить"
 BROADCAST_CANCELLED = "Рассылка отменена."
 BROADCAST_EMPTY = "Пустое сообщение. Рассылка отменена."
