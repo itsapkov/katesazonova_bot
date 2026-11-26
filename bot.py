@@ -60,7 +60,7 @@ class Broadcast(StatesGroup):
 
 
 def is_admin(user_id: int) -> bool:
-    return bool(config.ADMIN_CHAT_ID) and user_id == config.ADMIN_CHAT_ID
+    return user_id in config.ADMIN_IDS
 
 
 # --- Вспомогательное --------------------------------------------------------
@@ -173,7 +173,7 @@ async def cmd_id(message: Message) -> None:
 
 @router.message(Command("stats"))
 async def cmd_stats(message: Message) -> None:
-    if config.ADMIN_CHAT_ID and message.from_user.id != config.ADMIN_CHAT_ID:
+    if config.ADMIN_IDS and not is_admin(message.from_user.id):
         return
     s = await storage.stats()
     await message.answer(

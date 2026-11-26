@@ -19,8 +19,28 @@ def _int(name: str, default: int = 0) -> int:
 
 # --- Telegram ---------------------------------------------------------------
 BOT_TOKEN = (os.getenv("BOT_TOKEN") or "").strip()
-ADMIN_CHAT_ID = _int("ADMIN_CHAT_ID")
 CONTACT_URL = os.getenv("CONTACT_URL", "https://t.me/KateSazonova")
+
+
+def _int_list(name: str) -> list[int]:
+    """Разбирает список ID через запятую: '111, 222' -> [111, 222]."""
+    raw = os.getenv(name) or ""
+    result = []
+    for part in raw.replace(";", ",").split(","):
+        part = part.strip()
+        if part:
+            try:
+                result.append(int(part))
+            except ValueError:
+                pass
+    return result
+
+
+# Админы бота (через запятую): /stats, /broadcast и уведомления об оплатах.
+# Пример: ADMIN_CHAT_ID=111111111,222222222
+ADMIN_IDS = _int_list("ADMIN_CHAT_ID")
+# Первый ID — основной, на него приходят уведомления об оплатах.
+ADMIN_CHAT_ID = ADMIN_IDS[0] if ADMIN_IDS else 0
 
 # --- lava.top ---------------------------------------------------------------
 LAVA_API_KEY = (os.getenv("LAVA_API_KEY") or "").strip()
